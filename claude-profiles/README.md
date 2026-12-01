@@ -59,3 +59,11 @@ remote-wsl 'cd ~/CascadeProjects/AM-PM && git status' # any bash in the box's WS
 ```
 Scripts travel base64-encoded in one command line (~10 KB PowerShell / ~24 KB bash max); pipe bigger payloads via stdin.
 Lock the box with Win+L; never sign out (that stops the herdr server). Desktop fallback: Remote Desktop.
+
+**Restart / unreachable alerts** — `bin/remote-watch` runs hourly on the Mac (launchd,
+`~/Library/LaunchAgents/local.remote-watch.plist`) and shows a macOS notification when Windows
+Update wants a restart (daily reminder until done), when the box stops answering for an hour (it may
+have restarted and be waiting for a sign-in), and when it is back. It stays silent while the Mac is off
+the networks that reach the box (`REMOTE_WATCH_NET`, set in the plist). It logs in with a separate key
+(`~/.ssh/win_monitor_ed25519`, no 1Password prompt) that the box's `authorized_keys` pins to
+`agent-box\watch-status.ps1` (`remote/watch-status.ps1`) with `restrict,command=`. Test: `tests/remote-watch.test.sh`.
