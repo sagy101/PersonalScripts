@@ -22,8 +22,9 @@ agents for you. All tools below are on PATH; each opens the shared SSH connectio
 | See the laptop's screen | `remote-screen` → PNG path on this Mac (Read it) |
 | Click / type on its screen — **user approves each time** | `remote-input --goal "…" --why-not-cli "…" --window "Title" ACTION` |
 
-- **WSL vs `--win`:** WSL = Linux (`~/CascadeProjects/AM-PM`). `--win` = native Windows
-  `claude.exe` working in `C:\Users\sashlag\CascadeProjects\AM-PM` (WSL path `~/winhome/…`).
+- **WSL vs `--win`:** WSL = Linux (`~/CascadeProjects/<repo>`). `--win` = native Windows
+  `claude.exe` working in `%USERPROFILE%\CascadeProjects\<repo>` (WSL path `~/winhome/…`).
+  `<repo>` = the work repo's folder, `$CLAUDE_REMOTE_REPO_DIR` on this Mac.
 - **Profiles:** same accounts and quotas as on this Mac. If sub1/sub2 say "hit your limit", use litellm.
 - `remote-ps` stops at the first PowerShell error (readable text, exit 1); add
   `-ErrorAction SilentlyContinue` only where one is expected. Native programs' stderr (uv, git,
@@ -64,8 +65,8 @@ costs a few seconds per call, and the laptop's files are separate from the Mac's
   written to the Mac's disk: `git bundle create - --all | remote-wsl 'mkdir -p ~/wt/NAME && cat > ~/wt/NAME/all.bundle'`,
   then `remote-wsl 'git clone -q --bare ~/wt/NAME/all.bundle ~/wt/NAME/repo.git'`.
 4. Clean up when done:
-   - WSL: `remote-wsl "git -C ~/CascadeProjects/AM-PM worktree remove --force $path"`
-   - `--win`: `remote-ps 'git -C "$env:USERPROFILE\CascadeProjects\AM-PM" worktree remove --force "$env:USERPROFILE\wt\NAME"'`
+   - WSL: `remote-wsl "git -C ~/CascadeProjects/<repo> worktree remove --force $path"`
+   - `--win`: `remote-ps 'git -C "$env:USERPROFILE\CascadeProjects\<repo>" worktree remove --force "$env:USERPROFILE\wt\NAME"'`
 
 ## Browser, screen and input — in this order of preference
 
@@ -73,11 +74,12 @@ costs a few seconds per call, and the laptop's files are separate from the Mac's
 2. **Headless browser** for web UIs: `remote-py < test.py` runs Windows Python with Playwright
    1.49 against the installed Edge; works while the laptop is locked.
    ```python
+   import os
    from playwright.sync_api import sync_playwright
    with sync_playwright() as p:
        b = p.chromium.launch(channel="msedge", headless=True)
        pg = b.new_page(); pg.goto("https://example.com"); print(pg.title())
-       pg.screenshot(path=r"C:\Users\sashlag\agent-box\shot.png"); b.close()
+       pg.screenshot(path=os.path.expandvars(r"%USERPROFILE%\agent-box\shot.png")); b.close()
    ```
    Fetch files back byte-for-byte: `remote-wsl 'cat ~/winhome/agent-box/shot.png' > shot.png`.
 3. **The real desktop**, only when the user is present — the laptop auto-locks after 15 min idle

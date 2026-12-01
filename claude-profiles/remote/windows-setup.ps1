@@ -1,14 +1,16 @@
 # Windows half of the remote agent box. One line in an ELEVATED PowerShell:
 #   irm https://raw.githubusercontent.com/sagy101/PersonalScripts/main/claude-profiles/remote/windows-setup.ps1 -OutFile $env:TEMP\ws.ps1; powershell -ExecutionPolicy Bypass -File $env:TEMP\ws.ps1
 # First run installs WSL and asks for a reboot; run the same line again after it.
+# Optional, before that line: $env:BOX_REPO = '<owner>/<repo>' clones your work repo, and
+# $env:BOX_REPO_DIR = '<folder>' names its folder under CascadeProjects (default: the repo name).
 #
 # Result: sshd on :22 run as you by a logon task (default cmd shell; claude-remote calls wsl.exe itself;
 # Mac key from remote/mac.pub, plus the Mac's restart-alert key remote/monitor.pub pinned to one status
 # script), never sleeps on AC, screen off after 1 min, a stay-awake helper so Modern Standby can't drop
 # SSH once the screen is off, lid does nothing, an "Agent mode" desktop shortcut (Ctrl+Alt+K) that checks
 # SSH is up and locks, a herdr server started at logon (sshd, herdr and stay-awake each restart within
-# 5 min if they die), Remote Desktop on, Git + gh + native Claude Code, AM-PM cloned to
-# %USERPROFILE%\CascadeProjects\AM-PM — then it runs wsl-setup.sh inside Ubuntu.
+# 5 min if they die), Remote Desktop on, Git + gh + native Claude Code, your work repo
+# ($env:BOX_REPO) cloned to %USERPROFILE%\CascadeProjects — then it runs wsl-setup.sh inside Ubuntu.
 # Re-runnable: every step skips what is already done.
 $ErrorActionPreference = 'Stop'
 $env:WSL_UTF8 = '1'  # else `wsl -l` prints UTF-16 and the Ubuntu check never matches
@@ -230,11 +232,15 @@ Update-Path
 cmd.exe /c 'gh auth status >nul 2>&1'
 if ($LASTEXITCODE -ne 0) { gh auth login --hostname github.com --git-protocol https --web }
 gh auth setup-git
-$amPm = "$env:USERPROFILE\CascadeProjects\AM-PM"
-if (-not (Test-Path $amPm)) { gh repo clone PFPT-Internal/am-pm $amPm }
-# Cloned elevated → owned by Administrators; SSH sessions run unelevated as you and git.exe
-# then refuses the repo ("dubious ownership"). Own it, rather than relaxing safe.directory.
-icacls.exe $amPm /setowner $me /T /C /Q | Out-Null
+# Your work repo stays out of this public script: it comes from $env:BOX_REPO (see the top).
+$repoDir = if ($env:BOX_REPO_DIR) { $env:BOX_REPO_DIR } elseif ($env:BOX_REPO) { $env:BOX_REPO.Split('/')[-1] } else { '' }
+if ($env:BOX_REPO) {
+  $work = "$env:USERPROFILE\CascadeProjects\$repoDir"
+  if (-not (Test-Path $work)) { gh repo clone $env:BOX_REPO $work }
+  # Cloned elevated → owned by Administrators; SSH sessions run unelevated as you and git.exe
+  # then refuses the repo ("dubious ownership"). Own it, rather than relaxing safe.directory.
+  icacls.exe $work /setowner $me /T /C /Q | Out-Null
+} else { Write-Host 'BOX_REPO not set: no work repo cloned.' }
 
 # 7b. WSL networking: the default NAT mode cannot get out over GlobalProtect (curl timed out);
 #     mirrored mode shares Windows' interfaces (VPN included) and DNS.
@@ -248,7 +254,7 @@ if ($LASTEXITCODE -ne 0) { throw 'WSL still has no internet (curl github.com fai
 
 # 8. Linux half (interactive: LiteLLM key + the two subscription tokens).
 # Download to a file first: with `bash <(curl …)` a failed download ran an empty script and exited 0.
-wsl.exe -d Ubuntu -e bash -c "curl -fsSL $raw/wsl-setup.sh -o /tmp/wsl-setup.sh && bash /tmp/wsl-setup.sh"
+wsl.exe -d Ubuntu -e bash -c "curl -fsSL $raw/wsl-setup.sh -o /tmp/wsl-setup.sh && BOX_REPO='$env:BOX_REPO' BOX_REPO_DIR='$repoDir' bash /tmp/wsl-setup.sh"
 if ($LASTEXITCODE -ne 0) { throw "wsl-setup.sh failed (exit $LASTEXITCODE)" }
 
 Write-Host "Done. This box: $env:COMPUTERNAME / user $env:USERNAME / $(& $herdr --version)  (send all three to the Mac)"

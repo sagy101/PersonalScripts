@@ -7,7 +7,7 @@
 #   REMOTE_WATCH_NET    required: regex of this Mac's IPv4 addresses that mean "on a network that
 #                       reaches the laptop" (VPN or office). Off those networks the check is skipped.
 #   REMOTE_WATCH_STATE  state dir (default ~/.local/state/remote-watch; notifications.log lives there)
-#   REMOTE_WATCH_DRYRUN=1  log notifications without showing them (tests)
+#   REMOTE_WATCH_DRYRUN=1  log alerts without showing them (tests)
 # Host: $CLAUDE_REMOTE_HOST (default "win"). Login: the monitor key ~/.ssh/win_monitor_ed25519,
 # which the laptop accepts only for agent-box\watch-status.ps1 (remote/watch-status.ps1) — no Touch ID.
 set -euo pipefail
@@ -18,12 +18,14 @@ state="${REMOTE_WATCH_STATE:-$HOME/.local/state/remote-watch}"
 mkdir -p "$state"
 today="$(date +%F)"
 
-notify() {  # notify SUBTITLE MESSAGE
+notify() {  # notify TITLE MESSAGE
   echo "$(date '+%F %T') $1: $2" >> "$state/notifications.log"
   [[ "${REMOTE_WATCH_DRYRUN:-}" == 1 ]] && return 0
+  # A dialog, not a Notification Center banner: macOS shows osascript banners as Script Editor's,
+  # which managed Macs may block. It stays until OK, or closes itself after 50 min (before the next run).
   osascript -e 'on run argv' \
-    -e 'display notification (item 2 of argv) with title "Windows laptop" subtitle (item 1 of argv) sound name "Glass"' \
-    -e 'end run' "$1" "$2"
+    -e 'display alert ("Windows laptop: " & item 1 of argv) message (item 2 of argv) giving up after 3000' \
+    -e 'end run' "$1" "$2" > /dev/null
 }
 get() { cat "$state/$1" 2>/dev/null || true; }
 put() { echo "$2" > "$state/$1"; }

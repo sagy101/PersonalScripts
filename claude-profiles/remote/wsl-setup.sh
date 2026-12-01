@@ -3,6 +3,8 @@
 # Ubuntu at its end; re-runnable by hand:
 #   bash ~/PersonalScripts/claude-profiles/remote/wsl-setup.sh
 # Interactive only for the LiteLLM key and the two subscription tokens.
+# Optional: BOX_REPO=<owner>/<repo> clones your work repo into ~/CascadeProjects/<BOX_REPO_DIR>
+# (default: the repo name); windows-setup.ps1 passes both on.
 set -euo pipefail
 
 sudo apt-get update -y
@@ -31,7 +33,11 @@ gh auth setup-git
 # Repos.
 [[ -d ~/PersonalScripts ]] || gh repo clone sagy101/PersonalScripts ~/PersonalScripts
 mkdir -p ~/CascadeProjects
-[[ -d ~/CascadeProjects/AM-PM ]] || gh repo clone PFPT-Internal/am-pm ~/CascadeProjects/AM-PM
+repo_dir="${BOX_REPO_DIR:-}"
+[[ -z "$repo_dir" && -n "${BOX_REPO:-}" ]] && repo_dir="${BOX_REPO##*/}"
+if [[ -n "${BOX_REPO:-}" ]]; then
+  [[ -d ~/CascadeProjects/"$repo_dir" ]] || gh repo clone "$BOX_REPO" ~/CascadeProjects/"$repo_dir"
+fi
 
 # Same launchers as the Mac.
 grep -q claude-profiles.sh ~/.zshrc 2>/dev/null ||
@@ -70,7 +76,7 @@ done
 bin=~/PersonalScripts/claude-profiles/bin
 for p in litellm sub1 sub2; do
   printf 'wsl %s: ' "$p"
-  (cd ~/CascadeProjects/AM-PM && "$bin/claude-$p" -p 'Reply with exactly: ok' </dev/null) || echo FAILED
+  (cd ~/"${repo_dir:+CascadeProjects/$repo_dir}" && "$bin/claude-$p" -p 'Reply with exactly: ok' </dev/null) || echo FAILED
   printf 'win %s: ' "$p"
-  (cd ~/winhome/CascadeProjects/AM-PM && CLAUDE_PROFILE_TARGET=windows "$bin/claude-$p" -p 'Reply with exactly: ok' </dev/null) || echo FAILED
+  (cd ~/winhome/"${repo_dir:+CascadeProjects/$repo_dir}" && CLAUDE_PROFILE_TARGET=windows "$bin/claude-$p" -p 'Reply with exactly: ok' </dev/null) || echo FAILED
 done

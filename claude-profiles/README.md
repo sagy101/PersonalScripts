@@ -34,7 +34,7 @@ Agents run on a Windows box — in WSL Ubuntu, or as native Windows `claude.exe`
    It installs WSL, OpenSSH (Mac key from `remote/mac.pub`, plus the restart-alert key `remote/monitor.pub`;
    `claude-remote` hops into WSL via `wsl.exe`), no sleep on AC, screen off after 1 min, a stay-awake helper (Modern
    Standby would otherwise drop SSH once the screen is off), an "Agent mode" shortcut (Ctrl+Alt+K: check SSH is up,
-   then lock), a herdr server at logon (sshd, herdr and stay-awake restart within 5 min if they die), Remote Desktop, Git + gh + Claude Code, clones AM-PM to `C:`, then runs `remote/wsl-setup.sh`.
+   then lock), a herdr server at logon (sshd, herdr and stay-awake restart within 5 min if they die), Remote Desktop, Git + gh + Claude Code, clones your work repo to `C:` (optional: set `$env:BOX_REPO='<owner>/<repo>'`, and `$env:BOX_REPO_DIR` if the folder name differs, before the line above), then runs `remote/wsl-setup.sh`.
    You only: create the Ubuntu user, one `gh` browser login, paste the LiteLLM URL/key, and run `claude setup-token`
    for sub1 and sub2 (long-lived, ~1 year; shared by the WSL and Windows runs). It ends by probing all 6 combinations.
 2. On the Mac, `~/.ssh/config` (the key lives in 1Password, item "win-agent-box"; `remote/mac.pub` is its public half,
@@ -49,6 +49,8 @@ Agents run on a Windows box — in WSL Ubuntu, or as native Windows `claude.exe`
      ControlPath ~/.ssh/cm-%r@%h-%p
      ControlPersist 24h                      # …then sub-agents reuse it until 24h idle
    ```
+   and, in your shell profile, the folder `claude-remote` starts in by default:
+   `export CLAUDE_REMOTE_REPO_DIR=<the BOX_REPO_DIR folder>`
 
 ```bash
 claude-remote sub2 -p "review the diff"               # headless sub-agent in WSL, output here
@@ -57,13 +59,13 @@ claude-remote litellm                                 # interactive, in this ter
 claude-remote sub1 --session rev1 --cwd '~/x'         # persistent herdr session there (quote the ~)
 ssh -t win 'agent-box\herdr.cmd'                      # watch / attach to those (the box's Windows herdr, workspace "agents")
 remote-ps 'Get-Service | ? Status -eq Running'       # any PowerShell on the box (stops at first error, exit 1)
-remote-wsl 'cd ~/CascadeProjects/AM-PM && git status' # any bash in the box's WSL; stdin passes through
+remote-wsl 'cd ~/CascadeProjects/<repo> && git status' # any bash in the box's WSL; stdin passes through
 ```
 Scripts travel base64-encoded in one command line (~10 KB PowerShell / ~24 KB bash max); pipe bigger payloads via stdin.
 Lock the box with Win+L; never sign out (that stops the herdr server). Desktop fallback: Remote Desktop.
 
 **Restart / unreachable alerts** — `bin/remote-watch` runs hourly on the Mac (launchd,
-`~/Library/LaunchAgents/local.remote-watch.plist`) and shows a macOS notification when Windows
+`~/Library/LaunchAgents/local.remote-watch.plist`) and shows an alert dialog when Windows
 Update wants a restart (daily reminder until done), when the box stops answering for an hour (it may
 have restarted and be waiting for a sign-in), and when it is back. It stays silent while the Mac is off
 the networks that reach the box (`REMOTE_WATCH_NET`, set in the plist). It logs in with a separate key

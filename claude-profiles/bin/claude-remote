@@ -12,11 +12,13 @@
 #         Opens a tab NAME in the box's herdr workspace "agents"; refuses a NAME already there.
 #         Watch/attach:  ssh -t "$CLAUDE_REMOTE_HOST" 'agent-box\herdr.cmd'
 #   --win       → run the native Windows claude.exe instead of the WSL one
-#                 (default cwd: the C: clone, ~/winhome/CascadeProjects/AM-PM)
+#                 (default cwd: the C: clone, ~/winhome/CascadeProjects/$CLAUDE_REMOTE_REPO_DIR)
 #
 # Capacity: refuses (exit 75, reason given) when the laptop has < 4 GB RAM free, CPU > 85%, or
 # already runs $CLAUDE_REMOTE_MAX agents (backstop, default 16) — checked there by bin/remote-capacity.
 # Host: $CLAUDE_REMOTE_HOST (default "win", an ~/.ssh/config alias).
+# Default cwd: ~/CascadeProjects/$CLAUDE_REMOTE_REPO_DIR on the box (the folder windows-setup.ps1
+# cloned BOX_REPO into; export it in your shell profile). Unset → the box's home.
 # SSH forwards no env vars, so this session's ANTHROPIC_* / CLAUDE_* never leak
 # into the remote run (the local `env -u` dance is not needed).
 set -euo pipefail
@@ -43,8 +45,9 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 rhome='~' # ponytail: quoted on purpose — expands on the REMOTE side
-if [[ -z "$cwd" && -n "$target" ]]; then cwd="$rhome/winhome/CascadeProjects/AM-PM"
-elif [[ -z "$cwd" ]]; then cwd="$rhome/CascadeProjects/AM-PM"; fi
+sub="${CLAUDE_REMOTE_REPO_DIR:+/CascadeProjects/$CLAUDE_REMOTE_REPO_DIR}"
+if [[ -z "$cwd" && -n "$target" ]]; then cwd="$rhome/winhome$sub"
+elif [[ -z "$cwd" ]]; then cwd="$rhome$sub"; fi
 launcher="$rhome/PersonalScripts/claude-profiles/bin/claude-$profile"
 args=""
 [[ $# -gt 0 ]] && args="$(printf '%q ' "$@")"
