@@ -143,6 +143,6 @@ A laptop agent cannot call back to this Mac; it only answers on its output. Keep
 ## Don't
 
 - Change the laptop's SSH, power, firewall or WSL settings, its scheduled tasks (`sshd-user`,
-  `herdr-server`), or sign it out — ask the user. Signing out stops SSH until they log back in.
+  `herdr-server`, `stay-awake`), or sign it out — ask the user. Signing out stops SSH until they log back in.
 - Delete or rewrite anything outside your own `~/wt/<NAME>` worktree.
 - Push or open PRs from the laptop unless the user asked for it.

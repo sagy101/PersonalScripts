@@ -3,15 +3,20 @@
 # First run installs WSL and asks for a reboot; run the same line again after it.
 #
 # Result: sshd on :22 run as you by a logon task (default cmd shell; claude-remote calls wsl.exe itself;
-# Mac key from remote/mac.pub), never sleeps on AC, screen off after 1 min, lid
-# does nothing, an "Agent mode" desktop shortcut (Ctrl+Alt+K) that locks +
-# blanks the screen, a herdr server started at logon, Remote Desktop on, Git + gh + native Claude Code, AM-PM cloned to
+# Mac key from remote/mac.pub, plus the Mac's restart-alert key remote/monitor.pub pinned to one status
+# script), never sleeps on AC, screen off after 1 min, a stay-awake helper so Modern Standby can't drop
+# SSH once the screen is off, lid does nothing, an "Agent mode" desktop shortcut (Ctrl+Alt+K) that checks
+# SSH is up and locks, a herdr server started at logon (sshd, herdr and stay-awake each restart within
+# 5 min if they die), Remote Desktop on, Git + gh + native Claude Code, AM-PM cloned to
 # %USERPROFILE%\CascadeProjects\AM-PM — then it runs wsl-setup.sh inside Ubuntu.
 # Re-runnable: every step skips what is already done.
 $ErrorActionPreference = 'Stop'
 $env:WSL_UTF8 = '1'  # else `wsl -l` prints UTF-16 and the Ubuntu check never matches
 $raw = 'https://raw.githubusercontent.com/sagy101/PersonalScripts/main/claude-profiles/remote'
 function Update-Path { $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') }
+# Each logon task also gets this trigger: a no-op while the task runs (MultipleInstances defaults to
+# IgnoreNew), a restart within 5 min if its process died (sshd once did, cause unknown).
+function New-RestartTrigger { New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 5) }
 
 # 1. WSL + Ubuntu. (Store WSL ships no bash.exe — only the distro list counts.)
 $distros = (wsl.exe -l -q) -replace "`0", ''  # strip UTF-16 NULs if WSL_UTF8 is ignored
@@ -39,15 +44,20 @@ $sshdExe = (Get-CimInstance Win32_Service -Filter "Name='sshd'").PathName.Trim('
 $cfg = "$env:ProgramData\ssh\sshd_config"
 if (-not (Test-Path $cfg)) { Start-Service sshd; Start-Sleep 3 }  # first start writes sshd_config + host keys
 $macKey = (Invoke-RestMethod "$raw/mac.pub").Trim()
+# The Mac's restart-alert check (bin/remote-watch) logs in with its own key, pinned by restrict,command=
+# to one status script: no shell, no forwarding, no other command.
+$status = "$env:USERPROFILE\agent-box\watch-status.ps1"
+Invoke-RestMethod "$raw/watch-status.ps1" -OutFile $status
+$monitorKey = "restrict,command=`"powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $status`" " + (Invoke-RestMethod "$raw/monitor.pub").Trim()
 # Admin accounts read administrators_authorized_keys (ACL'd to Administrators+SYSTEM), not ~/.ssh.
 # Overwritten, not appended: a rotated mac.pub must also revoke the old key.
 $keys = "$env:ProgramData\ssh\administrators_authorized_keys"
-Set-Content -Path $keys -Value $macKey -Encoding ascii
+Set-Content -Path $keys -Value @($macKey, $monitorKey) -Encoding ascii
 icacls.exe $keys /inheritance:r /grant 'Administrators:F' /grant 'SYSTEM:F' | Out-Null
 # …and the per-user file: on this corp domain the admin file alone did not get the key accepted.
 $me = "$env:USERDOMAIN\$env:USERNAME"
 New-Item -ItemType Directory -Force "$env:USERPROFILE\.ssh" | Out-Null
-Set-Content -Path "$env:USERPROFILE\.ssh\authorized_keys" -Value $macKey -Encoding ascii
+Set-Content -Path "$env:USERPROFILE\.ssh\authorized_keys" -Value @($macKey, $monitorKey) -Encoding ascii
 icacls.exe "$env:USERPROFILE\.ssh\authorized_keys" /inheritance:r /grant "${me}:F" /grant 'SYSTEM:F' | Out-Null
 # No passwords: nobody on the network can guess their way into this admin account.
 # First line, because sshd keeps the first value of a keyword (the default file ends in a Match block).
@@ -91,7 +101,7 @@ $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowe
   -Argument "-NoProfile -WindowStyle Hidden -Command & '$sshdExe' -D -h '$hostKey' -E '$env:USERPROFILE\agent-box\sshd.log'"
   # -D: outside the service sshd otherwise "daemonizes" = exits. -E: log to a file (the hidden window swallows errors).
 $principal = New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Highest
-$trigger = New-ScheduledTaskTrigger -AtLogOn -User $me
+$trigger = @((New-ScheduledTaskTrigger -AtLogOn -User $me), (New-RestartTrigger))
 $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit 0 -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 Register-ScheduledTask -TaskName 'sshd-user' -Action $action -Principal $principal -Trigger $trigger -Settings $settings -Force | Out-Null
 Start-ScheduledTask -TaskName 'sshd-user'
@@ -108,24 +118,60 @@ powercfg /change monitor-timeout-ac 1
 powercfg /setacvalueindex SCHEME_CURRENT SUB_BUTTONS LIDACTION 0
 powercfg /setactive SCHEME_CURRENT
 
-# 3b. "Agent mode" = lock + screen off NOW: desktop shortcut, hotkey Ctrl+Alt+K.
-#     The box keeps running (step 3); Win+L alone also works, the screen then goes off after 1 min.
+# 3b. "Agent mode": desktop shortcut, hotkey Ctrl+Alt+K. Starts the box's tasks, waits for SSH on :22,
+#     then locks; the screen goes off by itself after 1 min (step 3). Win+L alone also works.
+#     The shortcut keeps its old name, so a re-run replaces it instead of adding a second one.
 $box = "$env:USERPROFILE\agent-box"
 New-Item -ItemType Directory -Force $box | Out-Null
 Set-Content -Path "$box\lock-screen-off.ps1" -Value @'
+# Agent mode: make sure SSH, herdr and stay-awake are up, then lock. The lock screen turns the display off by itself.
+# If SSH is not listening, stay unlocked and say so. Do NOT force the display off (SC_MONITORPOWER):
+# that enters Modern Standby like the power button and drops SSH even with stay-awake running (tested 2026-11-30).
+foreach ($n in 'sshd-user','herdr-server','stay-awake') { Start-ScheduledTask -TaskName $n }
+$deadline = (Get-Date).AddSeconds(15)
+do {
+  Start-Sleep -Seconds 1
+  $ok = Get-NetTCPConnection -LocalPort 22 -State Listen -ErrorAction SilentlyContinue
+} until ($ok -or (Get-Date) -gt $deadline)
+if (-not $ok) {
+  Add-Type -AssemblyName PresentationFramework
+  [System.Windows.MessageBox]::Show("SSH is not listening on port 22, so agent mode was NOT entered.`nCheck the sshd-user scheduled task.", "Agent mode") | Out-Null
+  exit 1
+}
 Add-Type -Namespace AgentBox -Name User32 -MemberDefinition @"
 [DllImport("user32.dll")] public static extern bool LockWorkStation();
-[DllImport("user32.dll")] public static extern int SendMessage(int hWnd, int msg, int wParam, int lParam);
 "@
 [AgentBox.User32]::LockWorkStation() | Out-Null
-Start-Sleep -Seconds 1  # let the lock screen draw, or it wakes the display again
-[AgentBox.User32]::SendMessage(0xFFFF, 0x0112, 0xF170, 2) | Out-Null  # broadcast SC_MONITORPOWER = off
 '@
 $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut("$([Environment]::GetFolderPath('Desktop'))\Agent mode (lock + screen off).lnk")
 $lnk.TargetPath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
 $lnk.Arguments = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$box\lock-screen-off.ps1`""
 $lnk.Hotkey = 'CTRL+ALT+K'
 $lnk.Save()
+
+# 3c. stay-awake: once the display is off the box enters Modern Standby, which pauses sshd and lets new
+#     connections time out. A system-required request while on AC keeps it reachable (tested
+#     2026-11-30); on battery it lets go, so a laptop in a bag still sleeps.
+Set-Content -Path "$box\stay-awake.ps1" -Value @'
+# Keeps SSH reachable with the screen off while on AC power: without this request, Modern Standby
+# pauses the box and new connections time out (tested 2026-11-30). Battery behaviour is untouched.
+# Started at logon (and re-started within 5 min if it dies) by the 'stay-awake' task.
+Add-Type -Namespace AgentBox -Name Power -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);'
+$ES_CONTINUOUS = [uint32]'0x80000000'; $ES_SYSTEM_REQUIRED = [uint32]1
+while ($true) {
+  $onAC = (Get-CimInstance Win32_Battery).BatteryStatus -eq 2
+  $flags = if ($onAC) { $ES_CONTINUOUS -bor $ES_SYSTEM_REQUIRED } else { $ES_CONTINUOUS }
+  [AgentBox.Power]::SetThreadExecutionState($flags) | Out-Null
+  Start-Sleep -Seconds 60
+}
+'@
+$action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
+  -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$box\stay-awake.ps1`""
+$principal = New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Limited
+$trigger = @((New-ScheduledTaskTrigger -AtLogOn -User $me), (New-RestartTrigger))
+$settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit 0 -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+Register-ScheduledTask -TaskName 'stay-awake' -Action $action -Principal $principal -Trigger $trigger -Settings $settings -Force | Out-Null
+Start-ScheduledTask -TaskName 'stay-awake'
 
 # 4. herdr server at logon, in your desktop session, so `claude-remote --session`
 #    agents (and `herdr --remote` from the Mac) outlive any one SSH connection.
@@ -146,7 +192,7 @@ exit /b 1
 '@
 $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
   -Argument "-NoProfile -WindowStyle Hidden -Command & '$herdrCmd' server"
-$trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
+$trigger = @((New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME), (New-RestartTrigger))
 $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit 0 -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 Register-ScheduledTask -TaskName 'herdr-server' -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null
 Start-ScheduledTask -TaskName 'herdr-server'

@@ -31,8 +31,10 @@ Agents run on a Windows box — in WSL Ubuntu, or as native Windows `claude.exe`
    ```powershell
    irm https://raw.githubusercontent.com/sagy101/PersonalScripts/main/claude-profiles/remote/windows-setup.ps1 -OutFile $env:TEMP\ws.ps1; powershell -ExecutionPolicy Bypass -File $env:TEMP\ws.ps1
    ```
-   It installs WSL, OpenSSH (Mac key from `remote/mac.pub`; `claude-remote` hops into WSL via `wsl.exe`), no sleep on AC,
-   screen off after 1 min, an "Agent mode" shortcut (Ctrl+Alt+K: lock + screen off), a herdr server at logon, Remote Desktop, Git + gh + Claude Code, clones AM-PM to `C:`, then runs `remote/wsl-setup.sh`.
+   It installs WSL, OpenSSH (Mac key from `remote/mac.pub`, plus the restart-alert key `remote/monitor.pub`;
+   `claude-remote` hops into WSL via `wsl.exe`), no sleep on AC, screen off after 1 min, a stay-awake helper (Modern
+   Standby would otherwise drop SSH once the screen is off), an "Agent mode" shortcut (Ctrl+Alt+K: check SSH is up,
+   then lock), a herdr server at logon (sshd, herdr and stay-awake restart within 5 min if they die), Remote Desktop, Git + gh + Claude Code, clones AM-PM to `C:`, then runs `remote/wsl-setup.sh`.
    You only: create the Ubuntu user, one `gh` browser login, paste the LiteLLM URL/key, and run `claude setup-token`
    for sub1 and sub2 (long-lived, ~1 year; shared by the WSL and Windows runs). It ends by probing all 6 combinations.
 2. On the Mac, `~/.ssh/config` (the key lives in 1Password, item "win-agent-box"; `remote/mac.pub` is its public half,
